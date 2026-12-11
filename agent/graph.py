@@ -1,0 +1,293 @@
+# -*- coding: utf-8 -*-
+"""
+多智能体研究系统（LangGraph 编排 + 流式报告）：
+  DataAgent(ReAct 工具调用取数) → FinancialAnalyst ∥ CompsAnalyst(并行) → 报告(流式生成)
+
+架构参考 Anthropic claude-for-financial-services 的多 agent 分工。
+"""
+import os
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+import pandas as pd
+from langgraph.graph import StateGraph, START, END
+from typing_extensions import TypedDict
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from agent.llm import chat, chat_stream
+from agent import tools
+from agent import skills
+from agent import rag
+from agent.data_agent import DataAgent
+
+# 领域知识库（指标解读口径）
+_KB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "knowledge", "analysis_framework.md")
+KNOWLEDGE = open(_KB_PATH, encoding="utf-8").read()
+
+
+class State(TypedDict):
+    query: str
+    name: str
+    code: str
+    industry: str
+    fin_context: str
+    comps_context: str
+    val_text: str
+    anomalies: str
+    financial_analysis: str
+    comps_analysis: str
+    next: str               # Supervisor 决定的下一步
+    supervisor_done: list   # Supervisor 调度轨迹
+    has_comps: bool         # 是否有同业数据
+
+
+def resolve(query: str):
+    """DataAgent：解析公司，输入代码或名称，返回 (code, name)。"""
+    query = str(query).strip()
+    if query.isdigit():
+        name = tools.get_company_name(query)
+        if name:
+            return query, name
+        raise ValueError("未找到股票代码：" + query)
+    results = tools.search_stock(query)
+    if not results:
+        raise ValueError("未找到公司：" + query)
+    exact = [r for r in results if r["name"] == query]
+    r = exact[0] if exact else results[0]
+    return r["code"], r["name"]
+
+
+def build_comps(code: str, name: str, target_fin: pd.DataFrame):
+    """构建同业对比表。返回 (行业名, DataFrame)。"""
+    industry, peers = tools.get_peers(code)
+    if not peers:
+        return None, None
+    rows = []
+    if target_fin is not None and not target_fin.empty:
+        t = target_fin.iloc[-1]
+        rows.append({"公司": name, "营收(亿)": t["revenue"], "净利润(亿)": t["net_profit"],
+                     "毛利率%": t["gross_margin"], "ROE%": t["roe"]})
+    def _fetch_peer(p):
+        try:
+            pf = tools.get_financials(p["code"])
+            return p["name"], pf.iloc[-1]
+        except Exception:
+            return None
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        results = list(ex.map(_fetch_peer, peers[:4]))
+    for r in results:
+        if r:
+            pname, last = r
+            rows.append({"公司": pname, "营收(亿)": last["revenue"],
+                         "净利润(亿)": last["net_profit"], "毛利率%": last["gross_margin"],
+                         "ROE%": last["roe"]})
+    if not rows:
+        return industry, None
+    return industry, pd.DataFrame(rows)
+
+
+# ---------------------------------------------------------------------------
+# 专家 Agent 节点
+# ---------------------------------------------------------------------------
+
+def node_financial_analyst(state: State):
+    """FinancialAnalyst：财务分析专家。"""
+    prompt = (
+        "你是财务分析专家（Financial Analyst），负责对一家 A 股公司做深度财务分析。"
+        "只输出你的分析结果，不要写完整报告、不要客套话。\n\n"
+        "【领域知识（RAG 检索）】\n%s\n\n"
+        "【指标解读口径】\n%s\n\n"
+        "【公司】%s（%s）\n%s\n\n"
+        "【系统检测到的数据异常（请重点关注并解读）】\n%s\n\n"
+        "请输出 Markdown 分析（只三段）：\n"
+        "1. 营收与利润趋势（结合增速）\n"
+        "2. 盈利能力（毛利率/净利率/ROE 变化与解读）\n"
+        "3. 偿债与现金流\n"
+        % (rag.retrieve("财务分析 营收 利润趋势 盈利能力 毛利率 净利率 ROE 偿债 现金流 三表 建模") or "(无)",
+           KNOWLEDGE, state["name"], state["code"], state["fin_context"], state["anomalies"])
+    )
+    return {"financial_analysis": chat(
+        [{"role": "user", "content": prompt}], temperature=0.3, max_tokens=900)}
+
+
+def node_comps_analyst(state: State):
+    """CompsAnalyst：同业对比专家。"""
+    prompt = (
+        "你是同业对比分析专家（Comps Analyst），负责分析公司在行业中的相对位置。"
+        "只输出你的对比分析，不要写完整报告、不要客套话。\n\n"
+        "【领域知识（RAG 检索）】\n%s\n\n"
+        "【公司】%s（%s），行业：%s\n"
+        "【同业数据】\n%s\n\n"
+        "请输出 Markdown 分析（只两段）：\n"
+        "1. 公司在行业中的规模与盈利地位\n"
+        "2. 相对估值水平与合理性\n"
+        % (rag.retrieve("同业对比 可比公司 估值 PE PB PS EV EBITDA 行业地位") or "(无)",
+           state["name"], state["code"], state["industry"], state["comps_context"])
+    )
+    return {"comps_analysis": chat(
+        [{"role": "user", "content": prompt}], temperature=0.3, max_tokens=700)}
+
+
+def node_supervisor(state: State):
+    """Supervisor：用大模型动态决定下一步调度哪个专家（或结束）。"""
+    done = state.get("supervisor_done") or []
+    has_comps = state.get("has_comps", False)
+    comps_hint = "可用" if has_comps else "不可用（应跳过 comps_analyst）"
+    prompt = (
+        "你是多智能体系统的调度主管（Supervisor）。任务：为「%s」生成研究简报。\n"
+        "已完成的步骤：%s\n"
+        "同业数据：%s\n"
+        "可选步骤：financial_analyst（财务分析）、comps_analyst（同业对比）、finish（分析完成）。\n"
+        "规则：① 财务分析必须先做；② 财务完成后，若同业数据可用则调度同业对比；③ 同业数据不可用则跳过；④ 全部完成后回复 finish。\n"
+        "请只回复一个词：financial_analyst / comps_analyst / finish"
+        % (state["name"], done or "无", comps_hint)
+    )
+    decision = chat([{"role": "user", "content": prompt}],
+                    temperature=0.0, max_tokens=20).strip().lower()
+    if "financial" in decision:
+        nxt = "financial_analyst"
+    elif "comps" in decision:
+        nxt = "comps_analyst"
+    else:
+        nxt = "finish"
+    return {"next": nxt, "supervisor_done": done + [nxt]}
+
+
+def build_graph():
+    """Supervisor 动态调度：supervisor -> 专家 -> 回 supervisor，直到 finish。"""
+    g = StateGraph(State)
+    g.add_node("supervisor", node_supervisor)
+    g.add_node("financial_analyst", node_financial_analyst)
+    g.add_node("comps_analyst", node_comps_analyst)
+    g.add_edge(START, "supervisor")
+    g.add_conditional_edges("supervisor", lambda s: s["next"], {
+        "financial_analyst": "financial_analyst",
+        "comps_analyst": "comps_analyst",
+        "finish": END,
+    })
+    g.add_edge("financial_analyst", "supervisor")
+    g.add_edge("comps_analyst", "supervisor")
+    return g.compile()
+
+
+# ---------------------------------------------------------------------------
+# 报告生成（流式）
+# ---------------------------------------------------------------------------
+
+def build_report_prompt(result: dict) -> str:
+    """组装研报生成提示词。"""
+    return (
+        "你是报告撰写专家（Report Writer），负责把财务分析和同业对比汇总成一份完整的研究简报。\n\n"
+        "【报告规范（RAG 检索）】\n%s\n\n"
+        "【公司】%s（%s）\n【最新估值】%s\n\n"
+        "【财务分析】\n%s\n\n"
+        "【同业对比】\n%s\n\n"
+        "【原始数据】\n%s\n\n"
+        "请严格按以下 Markdown 结构输出最终研报（不要多余前言）：\n"
+        "## 一、公司概况\n（一句话，含所属赛道与最新市值）\n"
+        "## 二、财务分析\n（基于财务分析结果，精炼整理）\n"
+        "## 三、同业对比\n（基于同业对比结果，精炼整理）\n"
+        "## 四、估值分析\n（当前 PE/PB 水平判断，结合增速与行业）\n"
+        "## 五、风险提示\n（至少2条，须含数据口径/时效一条）\n"
+        "## 六、综合结论\n（2-3句）\n"
+        "## 七、数据来源与免责声明\n"
+        "（数据来源：财务-同花顺、估值-百度、行情-新浪，均为公开接口；"
+        "本简报由多智能体系统自动生成，仅供学习研究参考，不构成投资建议。）\n\n"
+        "要求：只引用给出的数据，不编造；专业、简洁。"
+        % (rag.retrieve("研究报告 结构 风险提示 估值分析 DCF 目标价 行业综述 数据来源 免责声明") or "(无)",
+           result.get("name"), result.get("code"), result.get("val_text", ""),
+           result.get("financial_analysis", ""), result.get("comps_analysis", ""),
+           result.get("fin_context", ""))
+    )
+
+
+def generate_report_stream(result: dict):
+    """流式生成研报，逐块 yield 文本。"""
+    prompt = build_report_prompt(result)
+    for chunk in chat_stream([{"role": "user", "content": prompt}],
+                             temperature=0.3, max_tokens=2200):
+        yield chunk
+
+
+def generate_report(result: dict) -> str:
+    """非流式生成研报（用于缓存/回退）。"""
+    return "".join(generate_report_stream(result))
+
+
+def save_full(result: dict):
+    """缓存完整结果（含报告），30 分钟内重复查询秒出。"""
+    tools._cache_set("full_" + result.get("code"), result)
+
+
+# ---------------------------------------------------------------------------
+# 入口
+# ---------------------------------------------------------------------------
+
+def run(query: str):
+    """入口：DataAgent 取数 -> 多智能体分析 -> 返回结果（报告由调用方流式生成）。"""
+    code, name = resolve(query)
+    full = tools._cache_get("full_" + code, ttl_seconds=1800)
+    if full is not None:
+        return full
+
+    da = DataAgent()
+    da.gather(name, code)
+    fin = da.financials if da.financials is not None else tools.get_financials(code)
+    val = da.valuation if da.valuation is not None else tools.get_valuation(code)
+    hist = tools.get_price_history(code)
+    industry, comps_df = build_comps(code, name, fin)
+
+    anomalies = tools.detect_anomalies(fin)
+    anomalies_text = "\n".join("- " + a for a in anomalies) if anomalies else "（无显著异常）"
+    crossval = tools.check_cross_validation(code)
+
+    val_text = "总市值 %s 亿元；PE(TTM) %s；PB %s" % (
+        val.get("market_cap"), val.get("pe_ttm"), val.get("pb"))
+    fin_context = "【估值】%s\n【近5年财务数据】\n%s" % (
+        val_text, fin.to_string(index=False) if fin is not None and not fin.empty else "(无)")
+    if comps_df is not None and not comps_df.empty:
+        comps_context = "行业：%s\n%s" % (industry, comps_df.to_string(index=False))
+    else:
+        comps_context = "(该公司暂未纳入同业公司池，无可比数据)"
+
+    graph = build_graph()
+    gresult = graph.invoke({
+        "query": query, "name": name, "code": code, "industry": industry or "未知",
+        "fin_context": fin_context, "comps_context": comps_context, "val_text": val_text,
+        "anomalies": anomalies_text,
+        "financial_analysis": "", "comps_analysis": "",
+        "next": "", "supervisor_done": [],
+        "has_comps": comps_df is not None and not comps_df.empty,
+    })
+
+    return {
+        "code": code, "name": name, "industry": industry,
+        "financials": fin, "valuation": val, "history": hist, "comps": comps_df,
+        "anomalies": anomalies, "crossval": crossval, "tool_trace": da.trace,
+        "supervisor_trace": gresult["supervisor_done"],
+        "fin_context": fin_context, "comps_context": comps_context, "val_text": val_text,
+        "financial_analysis": gresult["financial_analysis"],
+        "comps_analysis": gresult["comps_analysis"],
+        "report": None,  # 报告由调用方流式生成
+    }
+
+
+def follow_up(result: dict, question: str):
+    """多轮对话：基于已有研究结果回答追问。"""
+    fin = result.get("financials")
+    fin_text = fin.to_string(index=False) if fin is not None and not fin.empty else "(无)"
+    val = result.get("valuation") or {}
+    val_text = "总市值 %s 亿元；PE(TTM) %s；PB %s" % (
+        val.get("market_cap"), val.get("pe_ttm"), val.get("pb"))
+    prompt = (
+        "你是证券分析师。此前已对「%s」（%s）做过研究，以下是上下文。\n\n"
+        "【估值】%s\n【近5年财务数据】\n%s\n\n"
+        "【此前研报结论】\n%s\n\n"
+        "用户追问：%s\n\n"
+        "请基于上下文简洁专业地回答（2-5句），可引用数据，不要编造。"
+        % (result.get("name"), result.get("code"), val_text, fin_text,
+           result.get("report", ""), question)
+    )
+    return chat([{"role": "user", "content": prompt}], temperature=0.3, max_tokens=600)

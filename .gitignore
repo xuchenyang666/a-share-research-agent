@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+data/cache/
+data/stock_list.pkl
+data/finance.db
+.env
+.streamlit/secrets.toml
+_probe*.txt
+_test*.txt
+*.log
+node_modules/
+_*.txt
