@@ -19,6 +19,23 @@ _BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _CACHE_DIR = os.path.join(_BASE_DIR, "data", "cache")
 
 
+def _normalize_name(s):
+    """归一化股票名：去所有空格 + 全角转半角。
+    新浪数据里部分名字带空格/全角（如'五 粮 液''万 科Ａ'），归一化后才能被'五粮液''万科A'搜到。"""
+    if s is None:
+        return ""
+    out = []
+    for ch in str(s):
+        code = ord(ch)
+        if 0xFF01 <= code <= 0xFF5E:      # 全角字母/数字/符号 → 半角
+            out.append(chr(code - 0xFEE0))
+        elif ch in " \t\n\r　":        # 半角/全角空格 → 去掉
+            continue
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
 def _cache_get(key: str, ttl_seconds: int):
     """读缓存；命中且未过期返回数据，否则 None。"""
     path = os.path.join(_CACHE_DIR, key + ".pkl")
@@ -128,7 +145,7 @@ def _get_stock_list():
                     col_map[c] = "name"
             df = raw.rename(columns=col_map)[["code", "name"]]
             df["code"] = df["code"].astype(str).str.replace(r'^(sh|sz|bj)', '', regex=True)
-            df["name"] = df["name"].astype(str)
+            df["name"] = df["name"].astype(str).map(_normalize_name)
             try:
                 with open(_STOCK_LIST_PATH, "wb") as f:
                     pickle.dump(df, f)
@@ -149,8 +166,9 @@ def _get_stock_list():
 def search_stock(keyword: str):
     """按代码或名称搜索 A 股，返回 [{code, name}]。"""
     df = _get_stock_list()
-    mask = (df["code"].astype(str).str.contains(str(keyword), case=False, na=False)
-            | df["name"].str.contains(str(keyword), case=False, na=False))
+    kw = _normalize_name(str(keyword))
+    mask = (df["code"].astype(str).str.contains(kw, case=False, na=False)
+            | df["name"].str.contains(kw, case=False, na=False))
     return df[mask].head(10).to_dict("records")
 
 
@@ -237,7 +255,7 @@ def get_hot_stocks(n: int = 8):
         df["成交额"] = pd.to_numeric(df["成交额"], errors="coerce")
         df["涨跌幅"] = pd.to_numeric(df["涨跌幅"], errors="coerce")
         top = df.nlargest(n, "成交额")
-        return [{"code": r["代码"], "name": r["名称"], "pct": r["涨跌幅"]}
+        return [{"code": r["代码"], "name": _normalize_name(r["名称"]), "pct": r["涨跌幅"]}
                 for _, r in top.iterrows()]
     except Exception:
         return []
