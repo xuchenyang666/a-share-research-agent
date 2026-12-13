@@ -208,6 +208,12 @@ def _rrf_fuse(bm25_scores, vec_scores, k=60):
     return sorted(fused.items(), key=lambda x: -x[1])
 
 
+def warmup():
+    """预热：单线程构建 BM25 与向量索引（供并行分析前调用，避免多线程同时首次初始化）。"""
+    _get_index()
+    _get_embeddings()
+
+
 def retrieve(query: str, top_k: int = 3) -> str:
     """混合检索：BM25 + 向量 RRF 融合，返回 top_k 个知识块拼接文本。无向量时降级 BM25。"""
     chunks, _ = _get_index()

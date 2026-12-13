@@ -89,11 +89,11 @@ def build_comps(code: str, name: str, target_fin: pd.DataFrame):
 
 
 # ---------------------------------------------------------------------------
-# 专家 Agent 节点
+# 专家 Agent（财务分析 ∥ 同业对比，并行）
 # ---------------------------------------------------------------------------
 
-def node_financial_analyst(state: State):
-    """FinancialAnalyst：财务分析专家。"""
+def _financial_analysis(state: State) -> str:
+    """FinancialAnalyst：财务分析专家，返回分析文本。"""
     prompt = (
         "你是财务分析专家（Financial Analyst），负责对一家 A 股公司做深度财务分析。"
         "只输出你的分析结果，不要写完整报告、不要客套话。\n\n"
@@ -108,12 +108,11 @@ def node_financial_analyst(state: State):
         % (rag.retrieve("财务分析 营收 利润趋势 盈利能力 毛利率 净利率 ROE 偿债 现金流 三表 建模") or "(无)",
            KNOWLEDGE, state["name"], state["code"], state["fin_context"], state["anomalies"])
     )
-    return {"financial_analysis": chat(
-        [{"role": "user", "content": prompt}], temperature=0.3, max_tokens=900)}
+    return chat([{"role": "user", "content": prompt}], temperature=0.3, max_tokens=900)
 
 
-def node_comps_analyst(state: State):
-    """CompsAnalyst：同业对比专家。"""
+def _comps_analysis(state: State) -> str:
+    """CompsAnalyst：同业对比专家，返回分析文本。"""
     prompt = (
         "你是同业对比分析专家（Comps Analyst），负责分析公司在行业中的相对位置。"
         "只输出你的对比分析，不要写完整报告、不要客套话。\n\n"
@@ -126,49 +125,54 @@ def node_comps_analyst(state: State):
         % (rag.retrieve("同业对比 可比公司 估值 PE PB PS EV EBITDA 行业地位") or "(无)",
            state["name"], state["code"], state["industry"], state["comps_context"])
     )
-    return {"comps_analysis": chat(
-        [{"role": "user", "content": prompt}], temperature=0.3, max_tokens=700)}
+    return chat([{"role": "user", "content": prompt}], temperature=0.3, max_tokens=700)
+
+
+def node_analysts(state: State):
+    """并行执行财务分析 ∥ 同业对比（两者独立，同时调用大模型，分析时间减半）。"""
+    if state.get("has_comps", False):
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            fut_fin = ex.submit(_financial_analysis, state)
+            fut_comps = ex.submit(_comps_analysis, state)
+            fin = fut_fin.result()
+            comps = fut_comps.result()
+    else:
+        fin = _financial_analysis(state)
+        comps = ""
+    return {"financial_analysis": fin, "comps_analysis": comps}
 
 
 def node_supervisor(state: State):
-    """Supervisor：用大模型动态决定下一步调度哪个专家（或结束）。"""
+    """Supervisor：动态决定下一步（并行分析 / 结束）。已分析过则确定性结束（防死循环）。"""
     done = state.get("supervisor_done") or []
-    has_comps = state.get("has_comps", False)
-    comps_hint = "可用" if has_comps else "不可用（应跳过 comps_analyst）"
+    if state.get("financial_analysis"):  # 已分析过 → 直接结束
+        return {"next": "finish", "supervisor_done": done + ["完成"]}
     prompt = (
         "你是多智能体系统的调度主管（Supervisor）。任务：为「%s」生成研究简报。\n"
         "已完成的步骤：%s\n"
-        "同业数据：%s\n"
-        "可选步骤：financial_analyst（财务分析）、comps_analyst（同业对比）、finish（分析完成）。\n"
-        "规则：① 财务分析必须先做；② 财务完成后，若同业数据可用则调度同业对比；③ 同业数据不可用则跳过；④ 全部完成后回复 finish。\n"
-        "请只回复一个词：financial_analyst / comps_analyst / finish"
-        % (state["name"], done or "无", comps_hint)
+        "可选步骤：analysts（并行执行财务分析与同业对比）、finish（分析完成）。\n"
+        "规则：① 尚未分析则先调度 analysts；② 分析完成后回复 finish。\n"
+        "请只回复一个词：analysts / finish"
+        % (state["name"], done or "无")
     )
     decision = chat([{"role": "user", "content": prompt}],
                     temperature=0.0, max_tokens=20).strip().lower()
-    if "financial" in decision:
-        nxt = "financial_analyst"
-    elif "comps" in decision:
-        nxt = "comps_analyst"
-    else:
-        nxt = "finish"
-    return {"next": nxt, "supervisor_done": done + [nxt]}
+    nxt = "analysts" if "analyst" in decision else "finish"
+    label = "财务分析 ∥ 同业对比（并行）" if nxt == "analysts" else "完成"
+    return {"next": nxt, "supervisor_done": done + [label]}
 
 
 def build_graph():
-    """Supervisor 动态调度：supervisor -> 专家 -> 回 supervisor，直到 finish。"""
+    """Supervisor 动态调度：supervisor -> analysts(财务∥同业并行) -> 回 supervisor -> finish。"""
     g = StateGraph(State)
     g.add_node("supervisor", node_supervisor)
-    g.add_node("financial_analyst", node_financial_analyst)
-    g.add_node("comps_analyst", node_comps_analyst)
+    g.add_node("analysts", node_analysts)
     g.add_edge(START, "supervisor")
     g.add_conditional_edges("supervisor", lambda s: s["next"], {
-        "financial_analyst": "financial_analyst",
-        "comps_analyst": "comps_analyst",
+        "analysts": "analysts",
         "finish": END,
     })
-    g.add_edge("financial_analyst", "supervisor")
-    g.add_edge("comps_analyst", "supervisor")
+    g.add_edge("analysts", "supervisor")
     return g.compile()
 
 
@@ -252,6 +256,7 @@ def run(query: str):
     else:
         comps_context = "(该公司暂未纳入同业公司池，无可比数据)"
 
+    rag.warmup()  # 预热 RAG 索引，避免并行分析时多线程同时首次初始化
     graph = build_graph()
     gresult = graph.invoke({
         "query": query, "name": name, "code": code, "industry": industry or "未知",
