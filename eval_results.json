@@ -1,0 +1,64 @@
+[
+  {
+    "name": "宁德时代",
+    "code": "300750",
+    "agent_faithfulness": 0.5,
+    "agent_faithfulness_n": 70,
+    "agent_relevance": 0.648,
+    "agent_completeness": 7,
+    "baseline_faithfulness": 0.87,
+    "baseline_faithfulness_n": 200,
+    "baseline_relevance": 0.657,
+    "baseline_completeness": 7,
+    "seconds": 185.7
+  },
+  {
+    "name": "贵州茅台",
+    "code": "600519",
+    "agent_faithfulness": 0.587,
+    "agent_faithfulness_n": 75,
+    "agent_relevance": 0.557,
+    "agent_completeness": 7,
+    "baseline_faithfulness": 0.924,
+    "baseline_faithfulness_n": 236,
+    "baseline_relevance": 0.567,
+    "baseline_completeness": 7,
+    "seconds": 130.8
+  },
+  {
+    "name": "比亚迪",
+    "code": "002594",
+    "agent_faithfulness": 0.641,
+    "agent_faithfulness_n": 78,
+    "agent_relevance": 0.582,
+    "agent_completeness": 7,
+    "baseline_faithfulness": 0.94,
+    "baseline_faithfulness_n": 233,
+    "baseline_relevance": 0.599,
+    "baseline_completeness": 7,
+    "seconds": 105.4
+  },
+  {
+    "name": "招商银行",
+    "code": "600036",
+    "agent_faithfulness": 0.453,
+    "agent_faithfulness_n": 75,
+    "agent_relevance": 0.559,
+    "agent_completeness": 7,
+    "baseline_faithfulness": 0.868,
+    "baseline_faithfulness_n": 114,
+    "baseline_relevance": 0.57,
+    "baseline_completeness": 7,
+    "seconds": 88.4
+  },
+  {
+    "name": "恒瑞医药",
+    "code": "600276",
+    "error": "<urlopen error [Errno 11001] getaddrinfo failed>"
+  },
+  {
+    "name": "科大讯飞",
+    "code": "002230",
+    "error": "<urlopen error [Errno 11001] getaddrinfo failed>"
+  }
+]

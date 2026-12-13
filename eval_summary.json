@@ -1,0 +1,10 @@
+{
+  "framework": "RAGAS (LLM-as-Judge, DeepSeek)",
+  "n": 4,
+  "agent_faithfulness_avg": 0.545,
+  "baseline_faithfulness_avg": 0.9,
+  "agent_relevance_avg": 0.587,
+  "baseline_relevance_avg": 0.598,
+  "agent_completeness_avg": 7.0,
+  "baseline_completeness_avg": 7.0
+}
