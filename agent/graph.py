@@ -180,15 +180,55 @@ def build_graph():
 # 报告生成（流式）
 # ---------------------------------------------------------------------------
 
+def _format_facts(result: dict):
+    """把原始结构化数据转成原子事实字符串（供事实 RAG 检索接地）。"""
+    facts = []
+    val = result.get("valuation") or {}
+    if val.get("market_cap") is not None:
+        facts.append("总市值 %s 亿元" % val.get("market_cap"))
+    if val.get("pe_ttm") is not None:
+        facts.append("PE(TTM) %s" % val.get("pe_ttm"))
+    if val.get("pb") is not None:
+        facts.append("PB %s" % val.get("pb"))
+    fin = result.get("financials")
+    if fin is not None and not fin.empty:
+        for _, row in fin.iterrows():
+            year = row.get("year")
+            try:
+                year = int(year)
+            except (TypeError, ValueError):
+                pass
+            for en, label in [("revenue", "营收"), ("net_profit", "净利润"),
+                              ("gross_margin", "毛利率"), ("roe", "ROE"),
+                              ("revenue_growth", "营收同比增速"), ("profit_growth", "净利同比增速"),
+                              ("net_margin", "净利率"), ("debt_ratio", "资产负债率")]:
+                v = row.get(en)
+                if v is not None and not pd.isna(v):
+                    facts.append("%s年%s %s" % (year, label, v))
+    comps = result.get("comps")
+    if comps is not None and not comps.empty:
+        for _, row in comps.iterrows():
+            parts = ["同业" + str(row.get("公司"))]
+            for cn in ["营收(亿)", "净利润(亿)", "毛利率%", "ROE%"]:
+                v = row.get(cn)
+                if v is not None and not pd.isna(v):
+                    parts.append("%s %s" % (cn, v))
+            facts.append(" ".join(parts))
+    return facts
+
+
 def build_report_prompt(result: dict) -> str:
-    """组装研报生成提示词。"""
+    """组装研报生成提示词（事实依据经 RAG 检索注入，数字强制接地）。"""
+    facts = _format_facts(result)
+    fact_text = "\n".join(rag.retrieve_facts(
+        facts, "营收 净利润 毛利率 净利率 ROE 市值 PE PB 增速 同业 资产负债率")) or "(无)"
     return (
         "你是报告撰写专家（Report Writer），负责把财务分析和同业对比汇总成一份完整的研究简报。\n\n"
         "【报告规范（RAG 检索）】\n%s\n\n"
+        "【事实依据（RAG 检索，报告中的每个数字必须与此完全一致，禁止改写/舍入/推测）】\n%s\n\n"
         "【公司】%s（%s）\n【最新估值】%s\n\n"
         "【财务分析】\n%s\n\n"
         "【同业对比】\n%s\n\n"
-        "【原始数据】\n%s\n\n"
         "请严格按以下 Markdown 结构输出最终研报（不要多余前言）：\n"
         "## 一、公司概况\n（一句话，含所属赛道与最新市值）\n"
         "## 二、财务分析\n（基于财务分析结果，精炼整理）\n"
@@ -199,11 +239,10 @@ def build_report_prompt(result: dict) -> str:
         "## 七、数据来源与免责声明\n"
         "（数据来源：财务-同花顺、估值-百度、行情-新浪，均为公开接口；"
         "本简报由多智能体系统自动生成，仅供学习研究参考，不构成投资建议。）\n\n"
-        "要求：只引用给出的数据，不编造；专业、简洁。"
+        "要求：数字必须照抄【事实依据】，禁止改写、舍入、推测；专业、简洁。"
         % (rag.retrieve("研究报告 结构 风险提示 估值分析 DCF 目标价 行业综述 数据来源 免责声明") or "(无)",
-           result.get("name"), result.get("code"), result.get("val_text", ""),
-           result.get("financial_analysis", ""), result.get("comps_analysis", ""),
-           result.get("fin_context", ""))
+           fact_text, result.get("name"), result.get("code"), result.get("val_text", ""),
+           result.get("financial_analysis", ""), result.get("comps_analysis", ""))
     )
 
 

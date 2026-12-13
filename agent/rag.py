@@ -208,6 +208,17 @@ def _rrf_fuse(bm25_scores, vec_scores, k=60):
     return sorted(fused.items(), key=lambda x: -x[1])
 
 
+def retrieve_facts(facts, query, top_k=45):
+    """事实 RAG：对动态事实列表建 BM25 索引并检索（报告生成阶段数字接地）。"""
+    if not facts:
+        return []
+    corpus = [_tokenize(f) for f in facts]
+    bm25 = BM25Okapi(corpus)
+    scores = bm25.get_scores(_tokenize(query))
+    order = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)
+    return [facts[i] for i in order[:top_k] if scores[i] > 0]
+
+
 def warmup():
     """预热：单线程构建 BM25 与向量索引（供并行分析前调用，避免多线程同时首次初始化）。"""
     _get_index()
