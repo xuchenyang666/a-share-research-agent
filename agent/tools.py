@@ -308,6 +308,8 @@ def detect_anomalies(fin: pd.DataFrame):
     last, prev = fin.iloc[-1], fin.iloc[-2]
 
     def v(row, col):
+        if col not in row.index:   # 银行等金融股可能没有毛利率等字段
+            return None
         x = row[col]
         return None if pd.isna(x) else float(x)
 

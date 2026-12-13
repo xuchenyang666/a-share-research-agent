@@ -67,8 +67,8 @@ def build_comps(code: str, name: str, target_fin: pd.DataFrame):
     rows = []
     if target_fin is not None and not target_fin.empty:
         t = target_fin.iloc[-1]
-        rows.append({"公司": name, "营收(亿)": t["revenue"], "净利润(亿)": t["net_profit"],
-                     "毛利率%": t["gross_margin"], "ROE%": t["roe"]})
+        rows.append({"公司": name, "营收(亿)": t.get("revenue"), "净利润(亿)": t.get("net_profit"),
+                     "毛利率%": t.get("gross_margin"), "ROE%": t.get("roe")})
     def _fetch_peer(p):
         try:
             pf = tools.get_financials(p["code"])
@@ -80,9 +80,9 @@ def build_comps(code: str, name: str, target_fin: pd.DataFrame):
     for r in results:
         if r:
             pname, last = r
-            rows.append({"公司": pname, "营收(亿)": last["revenue"],
-                         "净利润(亿)": last["net_profit"], "毛利率%": last["gross_margin"],
-                         "ROE%": last["roe"]})
+            rows.append({"公司": pname, "营收(亿)": last.get("revenue"),
+                         "净利润(亿)": last.get("net_profit"), "毛利率%": last.get("gross_margin"),
+                         "ROE%": last.get("roe")})
     if not rows:
         return industry, None
     return industry, pd.DataFrame(rows)
