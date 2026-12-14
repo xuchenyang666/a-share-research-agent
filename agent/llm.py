@@ -6,25 +6,41 @@ import json
 import os
 import urllib.request
 
-API_KEY = os.environ.get("DEEPSEEK_API_KEY", "")
-if not API_KEY:
-    # Streamlit Cloud 上密钥通过 st.secrets 注入（本地仍走环境变量）
-    try:
-        import streamlit as st
-        API_KEY = st.secrets.get("DEEPSEEK_API_KEY", "") or ""
-    except Exception:
-        pass
 BASE_URL = "https://api.deepseek.com/chat/completions"
 MODEL = "deepseek-chat"  # DeepSeek-V3，支持 function calling
 
 
+def _get_api_key():
+    """惰性读取 DeepSeek key：每次调用时读，先环境变量，再 Streamlit secrets。
+    （避免模块导入时一次性读取可能因时序问题读不到 st.secrets）"""
+    key = os.environ.get("DEEPSEEK_API_KEY", "") or ""
+    if key:
+        return key
+    try:
+        import streamlit as st
+        return st.secrets.get("DEEPSEEK_API_KEY", "") or ""
+    except Exception:
+        return ""
+
+
+def _missing_key_msg():
+    """诊断信息：列出当前 st.secrets 里实际有哪些密钥，便于定位配置问题。"""
+    try:
+        import streamlit as st
+        keys = list(st.secrets.keys()) if st.secrets else []
+        return "未找到 DEEPSEEK_API_KEY。环境变量为空；st.secrets 当前可用密钥：%s" % (keys or "（空）")
+    except Exception as e:
+        return "未找到 DEEPSEEK_API_KEY。环境变量为空；读取 st.secrets 失败：%s" % e
+
+
 def _post(body: dict) -> dict:
-    if not API_KEY:
-        raise RuntimeError("未找到环境变量 DEEPSEEK_API_KEY")
+    key = _get_api_key()
+    if not key:
+        raise RuntimeError(_missing_key_msg())
     data = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(
         BASE_URL, data=data,
-        headers={"Authorization": "Bearer " + API_KEY, "Content-Type": "application/json"},
+        headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"},
     )
     with urllib.request.urlopen(req, timeout=120) as resp:
         return json.loads(resp.read().decode("utf-8"))
@@ -46,14 +62,15 @@ def chat(messages, temperature=0.1, max_tokens=1500):
 
 def chat_stream(messages, temperature=0.3, max_tokens=2200):
     """流式调用 DeepSeek（SSE），逐块 yield 文本。"""
-    if not API_KEY:
-        raise RuntimeError("未找到环境变量 DEEPSEEK_API_KEY")
+    key = _get_api_key()
+    if not key:
+        raise RuntimeError(_missing_key_msg())
     body = json.dumps({
         "model": MODEL, "messages": messages,
         "temperature": temperature, "max_tokens": max_tokens, "stream": True,
     }).encode("utf-8")
     req = urllib.request.Request(BASE_URL, data=body, headers={
-        "Authorization": "Bearer " + API_KEY, "Content-Type": "application/json",
+        "Authorization": "Bearer " + key, "Content-Type": "application/json",
     })
     with urllib.request.urlopen(req, timeout=300) as resp:
         for raw_line in resp:
