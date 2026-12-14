@@ -66,11 +66,11 @@ header[data-testid="stHeader"] { display: none; }
 st.markdown("### 📈 A股上市公司智能研究助手")
 st.caption("输入一家公司，现场检索公开数据，多智能体协同生成券商级研究简报")
 ui.badges([
-    "🕸️ 多智能体协同",
-    "📚 RAG 知识库",
-    "🔌 MCP 工具调用",
-    "✅ 勾稽校验",
-    "⚡ 流式报告",
+    ("🕸️ 多智能体协同", "secondary"),
+    ("📚 RAG 知识库", "secondary"),
+    ("🔌 MCP 工具调用", "secondary"),
+    ("✅ 勾稽校验", "secondary"),
+    ("⚡ 流式报告", "secondary"),
 ])
 
 # ---------------------------------------------------------------------------
@@ -108,7 +108,7 @@ with c1:
                              placeholder="例如：宁德时代 / 300750 / 宇树科技")
 with c2:
     st.write("")
-    if ui.button("生成研报", key="gen_btn", variant="primary", width="stretch"):
+    if ui.button("生成研报", key="gen_btn", variant="default", width="stretch"):
         if question.strip():
             trigger = question.strip()
 
