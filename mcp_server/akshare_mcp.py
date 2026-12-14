@@ -113,6 +113,22 @@ def get_historical_data(ticker: str, start_date: str = "", end_date: str = "", f
         return json.dumps({"error": f"get_historical_data failed: {e}"}, ensure_ascii=False)
 
 
+def _fetch_ths_financials(ticker: str, indicator: str):
+    """拉同花顺财务指标，兼容新旧 akshare 接口（>=1.20.41 用长表接口+pivot 转宽表）。"""
+    new_fn = getattr(ak, "stock_financial_key_indicator_ths", None)
+    if new_fn is not None:
+        try:
+            df = new_fn(symbol=ticker)
+            if df is not None and not df.empty and {"report_date", "metric_name", "value"}.issubset(df.columns):
+                wide = df.pivot_table(index="report_date", columns="metric_name",
+                                      values="value", aggfunc="first").reset_index()
+                wide["报告期"] = pd.to_datetime(wide["report_date"], errors="coerce").dt.year
+                return wide.drop(columns=["report_date"])
+        except Exception:
+            pass
+    return ak.stock_financial_abstract_ths(symbol=ticker, indicator=indicator)
+
+
 @server.tool()
 def get_financials(ticker: str, statement_type: str = "income", period: str = "annual") -> str:
     """Get key financial abstract data for an A-share stock (同花顺财务摘要).
@@ -131,7 +147,7 @@ def get_financials(ticker: str, statement_type: str = "income", period: str = "a
         # statement type; the returned table mixes key income/balance/cashflow
         # items, so `statement_type` is accepted for compatibility but unused.
         indicator = "按年度" if period == "annual" else "按单季度"
-        df = ak.stock_financial_abstract_ths(symbol=ticker, indicator=indicator)
+        df = _fetch_ths_financials(ticker, indicator)
         if df is not None and not df.empty:
             # rows are ordered oldest-first; keep the most recent periods
             result = df.tail(5) if period == "annual" else df.tail(8)

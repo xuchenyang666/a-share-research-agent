@@ -172,17 +172,53 @@ def search_stock(keyword: str):
     return df[mask].head(10).to_dict("records")
 
 
+def _fetch_ths_financials(code: str):
+    """拉同花顺财务指标，兼容新旧 akshare 接口，返回宽表（中文列名 + 报告期整数年份）。
+    akshare>=1.20.41 移除了 stock_financial_abstract_ths，改用长表接口 + pivot 转宽表。"""
+    new_fn = getattr(ak, "stock_financial_key_indicator_ths", None)
+    if new_fn is not None:
+        try:
+            df = new_fn(symbol=code)
+            if df is not None and not df.empty and {"report_date", "metric_name", "value"}.issubset(df.columns):
+                wide = df.pivot_table(index="report_date", columns="metric_name",
+                                      values="value", aggfunc="first").reset_index()
+                wide["报告期"] = pd.to_datetime(wide["report_date"], errors="coerce").dt.year
+                return wide.drop(columns=["report_date"])
+        except Exception:
+            pass
+    # 旧接口 akshare<1.20.41
+    return ak.stock_financial_abstract_ths(symbol=code, indicator="按年度")
+
+
+# 新接口可能改名的指标 → 关键词兜底匹配
+_ALT_FIN_NAMES = {
+    "revenue": ["营业总收入", "营业收入"],
+    "net_profit": ["净利润"],
+    "gross_margin": ["销售毛利率", "毛利率"],
+    "net_margin": ["销售净利率", "净利率"],
+    "roe": ["净资产收益率"],
+    "debt_ratio": ["资产负债率"],
+    "revenue_growth": ["营业总收入同比增长率", "营业收入同比增长率"],
+    "profit_growth": ["净利润同比增长率"],
+}
+
+
 def get_financials(code: str):
     """拉取近 5 年年度财务指标（同花顺），带缓存（6 小时）。"""
     key = "fin_" + str(code)
     cached = _cache_get(key, ttl_seconds=6 * 3600)
     if cached is not None:
         return cached
-    df = _retry(ak.stock_financial_abstract_ths, symbol=code, indicator="按年度")
+    df = _retry(_fetch_ths_financials, code)
     out = pd.DataFrame()
     for cn, en in FIN_FIELDS.items():
         if cn in df.columns:
             out[en] = df[cn].map(_parse_cn_number)
+    for en, names in _ALT_FIN_NAMES.items():  # 指标名变化时兜底
+        if en not in out.columns:
+            col = next((n for n in names if n in df.columns), None)
+            if col:
+                out[en] = df[col].map(_parse_cn_number)
     out = out.dropna(subset=["year"])
     out = out.sort_values("year").tail(5)  # 近 5 年
     out = out.reset_index(drop=True)
