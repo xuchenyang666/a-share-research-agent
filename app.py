@@ -58,7 +58,6 @@ ui.badges([
 # ---------------------------------------------------------------------------
 # 侧边栏
 # ---------------------------------------------------------------------------
-trigger = None
 with st.sidebar:
     st.markdown("### 🔥 热门公司")
     st.caption("按当日成交额，点击直接查询")
@@ -75,7 +74,7 @@ with st.sidebar:
         pct = s["pct"] if pd.notna(s["pct"]) else 0.0
         label = "%s  %+.2f%%" % (s["name"], pct)
         if st.button(label, key="hot_" + s["code"]):
-            trigger = s["name"]
+            st.session_state["_query"] = s["name"]
     st.divider()
     st.caption("**数据源**：同花顺 / 百度 / 新浪（公开接口）\n\n"
                "**模型**：DeepSeek\n\n"
@@ -92,20 +91,22 @@ with c2:
     st.write("")
     if ui.button("生成研报", key="gen_btn", variant="default", width="stretch"):
         if question.strip():
-            trigger = question.strip()
+            st.session_state["_query"] = question.strip()
 
 # ---------------------------------------------------------------------------
 # 结果展示
 # ---------------------------------------------------------------------------
-if trigger:
+query = st.session_state.pop("_query", None)
+if query:
     with st.spinner("智能体正在搜索并分析……"):
         try:
-            result = run(trigger)
+            st.session_state["last_result"] = run(query)
         except Exception as e:
             st.error("分析失败：" + str(e))
-            result = None
+            st.session_state["last_result"] = None
 
-    if result:
+result = st.session_state.get("last_result")
+if result:
         name = result.get("name")
         code = result.get("code")
         industry = result.get("industry") or "未知行业"
