@@ -48,7 +48,9 @@ st.markdown("""
 <style>
 /* 全局背景 */
 .stApp { background: radial-gradient(1200px 600px at 80% -10%, rgba(96,165,250,0.10), transparent), #0F172A; }
-.block-container { padding-top: 1.6rem; }
+/* 隐藏 Streamlit 默认顶栏，避免遮挡内容 */
+header[data-testid="stHeader"] { display: none; }
+.block-container { padding-top: 2rem; }
 
 /* Hero 头图 */
 .hero { background: linear-gradient(135deg, rgba(96,165,250,0.12), rgba(96,165,250,0.03) 60%, transparent);
