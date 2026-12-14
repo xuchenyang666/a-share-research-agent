@@ -118,7 +118,7 @@ def _fetch_ths_financials(ticker: str, indicator: str):
     new_fn = getattr(ak, "stock_financial_key_indicator_ths", None)
     if new_fn is not None:
         try:
-            df = new_fn(symbol=ticker)
+            df = new_fn(symbol=ticker, indicator="按年度")
             if df is not None and not df.empty and {"report_date", "metric_name", "value"}.issubset(df.columns):
                 wide = df.pivot_table(index="report_date", columns="metric_name",
                                       values="value", aggfunc="first").reset_index()

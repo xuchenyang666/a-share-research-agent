@@ -40,8 +40,16 @@ def _parse_financials(raw: str) -> pd.DataFrame:
     for cn, en in tools.FIN_FIELDS.items():
         if cn in df.columns:
             out[en] = df[cn].map(tools._parse_cn_number)
+    for en, names in tools._ALT_FIN_NAMES.items():  # 指标名变化兜底
+        if en not in out.columns:
+            col = next((n for n in names if n in df.columns), None)
+            if col:
+                out[en] = df[col].map(tools._parse_cn_number)
     if "year" not in out.columns:
+        print("[诊断] MCP 财务数据缺少 year，实际列名:", list(df.columns), flush=True)
         return None
+    if "revenue" not in out.columns or "net_profit" not in out.columns:
+        print("[诊断] MCP 财务指标映射失败，实际列名:", list(df.columns), flush=True)
     out = out.dropna(subset=["year"])
     return out.tail(5).reset_index(drop=True)
 

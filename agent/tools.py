@@ -178,7 +178,7 @@ def _fetch_ths_financials(code: str):
     new_fn = getattr(ak, "stock_financial_key_indicator_ths", None)
     if new_fn is not None:
         try:
-            df = new_fn(symbol=code)
+            df = new_fn(symbol=code, indicator="按年度")
             if df is not None and not df.empty and {"report_date", "metric_name", "value"}.issubset(df.columns):
                 wide = df.pivot_table(index="report_date", columns="metric_name",
                                       values="value", aggfunc="first").reset_index()
@@ -222,6 +222,8 @@ def get_financials(code: str):
     out = out.dropna(subset=["year"])
     out = out.sort_values("year").tail(5)  # 近 5 年
     out = out.reset_index(drop=True)
+    if "revenue" not in out.columns or "net_profit" not in out.columns:
+        print("[诊断] 财务指标映射失败，实际原始列名:", list(df.columns), flush=True)
     _cache_set(key, out)
     return out
 
