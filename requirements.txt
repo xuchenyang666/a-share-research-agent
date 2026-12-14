@@ -1,4 +1,5 @@
-streamlit>=1.59
+streamlit>=1.60
+streamlit-shadcn-ui>=1.6.0
 pandas>=3.0
 pillow>=12.3
 plotly==5.24.1
