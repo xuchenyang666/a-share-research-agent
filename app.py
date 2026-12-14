@@ -7,10 +7,8 @@ import os
 import sys
 
 import pandas as pd
-import plotly.graph_objects as go
 import streamlit as st
 import streamlit_shadcn_ui as ui
-from plotly.subplots import make_subplots
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -18,50 +16,34 @@ from agent.graph import run, follow_up, generate_report_stream, save_full
 from agent.tools import get_hot_stocks
 
 
-def make_financial_charts(fin: pd.DataFrame):
-    """财务图表（遵循 dataviz 规范：单轴、小倍数、细标记、图例）。"""
-    if fin is None or fin.empty:
-        return None, None
-    years = fin["year"].astype(int).astype(str).tolist()
-
-    # 营收 + 净利润：小倍数（各自单轴，避免双轴）
-    fig1 = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.14,
-                         subplot_titles=("营业收入（亿元）", "归母净利润（亿元）"))
-    fig1.add_trace(go.Bar(x=years, y=fin["revenue"], name="营业收入",
-                          marker_color="#60A5FA"), row=1, col=1)
-    fig1.add_trace(go.Bar(x=years, y=fin["net_profit"], name="归母净利润",
-                          marker_color="#34D399"), row=2, col=1)
-    fig1.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)",
-                       plot_bgcolor="rgba(0,0,0,0)", height=470, showlegend=False)
-
-    # 盈利能力：三指标同轴（都是 %）
-    fig2 = go.Figure()
-    for col, label, color in [("gross_margin", "毛利率%", "#60A5FA"),
-                              ("net_margin", "净利率%", "#34D399"),
-                              ("roe", "ROE%", "#A78BFA")]:
-        fig2.add_trace(go.Scatter(x=years, y=fin[col], name=label, mode="lines+markers",
-                                  line=dict(width=2, color=color)))
-    fig2.update_layout(title="盈利能力趋势（%）", template="plotly_dark",
-                       paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", height=350,
-                       legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0))
-    return fig1, fig2
+def _prepare_fin_chart_df(fin: pd.DataFrame) -> pd.DataFrame:
+    """把财务数据整理成 shadcn 图表用的宽表（中文列名 + 年份字符串）。"""
+    cols = {}
+    for en, cn in [("year", "年份"), ("revenue", "营收(亿元)"), ("net_profit", "净利润(亿元)"),
+                   ("gross_margin", "毛利率(%)"), ("net_margin", "净利率(%)"), ("roe", "ROE(%)")]:
+        if en in fin.columns:
+            cols[en] = cn
+    df = fin[list(cols)].rename(columns=cols).copy()
+    if "年份" in df.columns:
+        df["年份"] = df["年份"].astype(int).astype(str)
+    return df
 
 
 st.set_page_config(page_title="A股上市公司智能研究助手", page_icon="📈", layout="wide",
                    initial_sidebar_state="expanded")
 
-# 深色金融背景（shadcn 组件自带样式，这里只保留底色与布局微调）
+# 深色背景 + 隐藏顶栏（其余样式交给 shadcn）
 st.markdown("""
 <style>
 .stApp { background: #0F172A; }
 header[data-testid="stHeader"] { display: none; }
-.block-container { padding-top: 1.5rem; }
-[data-testid="stSidebar"] { background: #0F172A; border-right: 1px solid rgba(96,165,250,0.12); }
+.block-container { padding-top: 1.2rem; max-width: 1200px; }
+[data-testid="stSidebar"] { background: #0F172A; }
 </style>
 """, unsafe_allow_html=True)
 
 # ---------------------------------------------------------------------------
-# Hero 头图（shadcn badges）
+# Hero
 # ---------------------------------------------------------------------------
 st.markdown("### 📈 A股上市公司智能研究助手")
 st.caption("输入一家公司，现场检索公开数据，多智能体协同生成券商级研究简报")
@@ -74,7 +56,7 @@ ui.badges([
 ])
 
 # ---------------------------------------------------------------------------
-# 侧边栏：热门公司（动态，可刷新）
+# 侧边栏
 # ---------------------------------------------------------------------------
 trigger = None
 with st.sidebar:
@@ -124,9 +106,18 @@ if trigger:
             result = None
 
     if result:
-        st.markdown("### %s（%s）· %s" % (result.get("name"), result.get("code"),
-                                           result.get("industry") or "未知行业"))
+        name = result.get("name")
+        code = result.get("code")
+        industry = result.get("industry") or "未知行业"
         v = result.get("valuation") or {}
+
+        # 公司卡片
+        ui.card(title="%s（%s）" % (name, code),
+                description="行业：%s" % industry,
+                content="最新估值：总市值 %s 亿元 · PE(TTM) %s · PB %s"
+                        % (v.get("market_cap") or "—", v.get("pe_ttm") or "—", v.get("pb") or "—"))
+
+        # 估值指标卡
         m1, m2, m3 = st.columns(3)
         with m1:
             ui.metric_card(label="总市值（亿元）", value=v.get("market_cap") or "—")
@@ -146,7 +137,7 @@ if trigger:
                 for c in crossval)
             st.caption("🔍 数据质量校验（勾稽）：" + cv_text)
 
-        # shadcn Tabs（高级分页）
+        # shadcn 分页
         tab = ui.tabs(options=["📄 研究简报", "📊 财务数据", "🏢 同业对比", "🔬 分析过程"],
                       key="main_tabs")
 
@@ -158,33 +149,26 @@ if trigger:
                 st.markdown(result.get("report", ""))
 
         elif tab == "📊 财务数据":
-            st.dataframe(result.get("financials"), use_container_width=True)
-            fig1, fig2 = make_financial_charts(result.get("financials"))
-            if fig1:
-                st.plotly_chart(fig1, use_container_width=True)
-            if fig2:
-                st.plotly_chart(fig2, use_container_width=True)
+            fin = result.get("financials")
+            if fin is not None and not fin.empty:
+                cdf = _prepare_fin_chart_df(fin)
+                ui.bar_chart(cdf, x="年份", y=["营收(亿元)"], title="营业收入（亿元）",
+                             show_legend=False)
+                ui.bar_chart(cdf, x="年份", y=["净利润(亿元)"], title="归母净利润（亿元）",
+                             show_legend=False)
+                ui.line_chart(cdf, x="年份", y=["毛利率(%)", "净利率(%)", "ROE(%)"],
+                              title="盈利能力趋势")
+                st.dataframe(fin, use_container_width=True)
             hist = result.get("history")
             if hist is not None and not hist.empty:
-                fig3 = go.Figure(go.Scatter(x=hist["日期"], y=hist["收盘"], mode="lines",
-                                            name="收盘价", line=dict(width=2, color="#60A5FA")))
-                fig3.update_layout(title="近一年股价走势", template="plotly_dark",
-                                   paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", height=320)
-                st.plotly_chart(fig3, use_container_width=True)
+                hdf = hist[["日期", "收盘"]].copy()
+                ui.line_chart(hdf, x="日期", y=["收盘"], title="近一年股价走势", show_legend=False)
 
         elif tab == "🏢 同业对比":
             comps = result.get("comps")
             if comps is not None and not comps.empty:
+                ui.bar_chart(comps, x="公司", y=["毛利率%", "ROE%"], title="同业盈利能力对比（%）")
                 st.dataframe(comps, use_container_width=True)
-                figc = go.Figure()
-                figc.add_trace(go.Bar(x=comps["公司"], y=comps["毛利率%"], name="毛利率%",
-                                      marker_color="#60A5FA"))
-                figc.add_trace(go.Bar(x=comps["公司"], y=comps["ROE%"], name="ROE%",
-                                      marker_color="#A78BFA"))
-                figc.update_layout(barmode="group", title="同业盈利能力对比（%）", template="plotly_dark",
-                                   paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", height=360,
-                                   legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0))
-                st.plotly_chart(figc, use_container_width=True)
             else:
                 st.info("该公司暂未纳入同业公司池，暂无同业对比数据")
 
