@@ -112,6 +112,14 @@ def _parse_cn_number(s):
         return None
 
 
+def _get_spot_df():
+    """全 A 股实时行情（兼容新旧 akshare：新版 stock_zh_a_spot_sina / 旧版 stock_zh_a_spot）。"""
+    fn = getattr(ak, "stock_zh_a_spot_sina", None) or getattr(ak, "stock_zh_a_spot", None)
+    if fn is None:
+        raise AttributeError("akshare 缺少 A 股行情接口")
+    return fn()
+
+
 _STOCK_LIST_PATH = os.path.join(_BASE_DIR, "data", "stock_list.pkl")
 _STOCK_LIST_JSON = os.path.join(_BASE_DIR, "data", "stock_list.json")
 
@@ -130,7 +138,7 @@ def _get_stock_list():
 
     # 2. 现场拉取（实时搜索），失败打印诊断到日志
     sources = [
-        ("新浪", lambda: ak.stock_zh_a_spot()[["代码", "名称"]]),
+        ("新浪", lambda: _get_spot_df()[["代码", "名称"]]),
         ("原接口", lambda: ak.stock_info_a_code_name()),
     ]
     for _src_name, fn in sources:
@@ -325,7 +333,7 @@ def get_company_name(code: str):
 def get_hot_stocks(n: int = 8):
     """热门公司：按当日成交额排序的前 n 家（新浪），返回 [{code, name, pct}]。"""
     try:
-        df = ak.stock_zh_a_spot()
+        df = _get_spot_df()
         df = df.copy()
         df["代码"] = df["代码"].astype(str).str.replace(r'^(sh|sz|bj)', '', regex=True)
         df["成交额"] = pd.to_numeric(df["成交额"], errors="coerce")
