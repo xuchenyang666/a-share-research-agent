@@ -124,6 +124,8 @@ with st.sidebar:
         with st.spinner("加载热门公司……"):
             hot = get_hot_stocks(8)
         st.session_state["hot_stocks"] = hot
+    if not hot:
+        st.caption("⚠️ 热门数据源暂时不可用（不影响搜索分析）")
     for s in hot:
         pct = s["pct"] if pd.notna(s["pct"]) else 0.0
         label = "%s  %+.2f%%" % (s["name"], pct)

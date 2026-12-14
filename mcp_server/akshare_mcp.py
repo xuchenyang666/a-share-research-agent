@@ -113,6 +113,26 @@ def get_historical_data(ticker: str, start_date: str = "", end_date: str = "", f
         return json.dumps({"error": f"get_historical_data failed: {e}"}, ensure_ascii=False)
 
 
+# 新版接口英文指标名 -> 中文列名（对齐 FIN_FIELDS）
+_NEW_METRIC_TO_CN = {
+    "operating_income_total": "营业总收入",
+    "parent_holder_net_profit": "净利润",
+    "index_deduct_holder_net_profit": "扣非净利润",
+    "sale_gross_margin": "销售毛利率",
+    "sale_net_interest_ratio": "销售净利率",
+    "index_weighted_avg_roe": "净资产收益率",
+    "assets_debt_ratio": "资产负债率",
+    "calculate_operating_income_total_yoy_growth_ratio": "营业总收入同比增长率",
+    "calculate_parent_holder_net_profit_yoy_growth_ratio": "净利润同比增长率",
+    "basic_eps": "基本每股收益",
+    "index_per_operating_cash_flow_net": "每股经营现金流",
+    "current_ratio": "流动比率",
+    "quick_ratio": "速动比率",
+    "inventory_turnover_ratio": "存货周转率",
+}
+_YI_COLS = {"营业总收入", "净利润", "扣非净利润"}
+
+
 def _fetch_ths_financials(ticker: str, indicator: str):
     """拉同花顺财务指标，兼容新旧 akshare 接口（>=1.20.41 用长表接口+pivot 转宽表）。"""
     new_fn = getattr(ak, "stock_financial_key_indicator_ths", None)
@@ -122,6 +142,10 @@ def _fetch_ths_financials(ticker: str, indicator: str):
             if df is not None and not df.empty and {"report_date", "metric_name", "value"}.issubset(df.columns):
                 wide = df.pivot_table(index="report_date", columns="metric_name",
                                       values="value", aggfunc="first").reset_index()
+                wide = wide.rename(columns=_NEW_METRIC_TO_CN)
+                for cn in _YI_COLS:  # 元 -> 亿
+                    if cn in wide.columns:
+                        wide[cn] = pd.to_numeric(wide[cn], errors="coerce") / 1e8
                 wide["报告期"] = pd.to_datetime(wide["report_date"], errors="coerce").dt.year
                 return wide.drop(columns=["report_date"])
         except Exception:

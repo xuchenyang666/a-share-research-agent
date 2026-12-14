@@ -113,10 +113,11 @@ def _parse_cn_number(s):
 
 
 _STOCK_LIST_PATH = os.path.join(_BASE_DIR, "data", "stock_list.pkl")
+_STOCK_LIST_JSON = os.path.join(_BASE_DIR, "data", "stock_list.json")
 
 
 def _get_stock_list():
-    """全 A 股名称-代码列表：本地缓存 -> 多数据源自动切换（新浪/原接口）-> 行业池兜底。"""
+    """全 A 股名称-代码列表：本地缓存 -> 现场拉取（新浪/原接口，带诊断）-> 内置快照兜底 -> 行业池。"""
     # 1. 本地缓存
     if os.path.exists(_STOCK_LIST_PATH):
         try:
@@ -127,7 +128,7 @@ def _get_stock_list():
         except Exception:
             pass
 
-    # 2. 多个数据源依次尝试，第一个成功就写缓存并返回
+    # 2. 现场拉取（实时搜索），失败打印诊断到日志
     sources = [
         ("新浪", lambda: ak.stock_zh_a_spot()[["代码", "名称"]]),
         ("原接口", lambda: ak.stock_info_a_code_name()),
@@ -136,6 +137,7 @@ def _get_stock_list():
         try:
             raw = fn()
             if raw is None or raw.empty:
+                print("[诊断] 股票列表源 %s 返回空" % _src_name, flush=True)
                 continue
             col_map = {}
             for c in raw.columns:
@@ -152,10 +154,20 @@ def _get_stock_list():
             except Exception:
                 pass
             return df
-        except Exception:
+        except Exception as e:
+            print("[诊断] 股票列表源 %s 失败: %s" % (_src_name, e), flush=True)
             continue
 
-    # 3. 行业池兜底
+    # 3. 内置快照兜底（提交的 JSON，保证云端现场拉取失败时仍有完整列表）
+    if os.path.exists(_STOCK_LIST_JSON):
+        try:
+            df = pd.DataFrame(json.load(open(_STOCK_LIST_JSON, encoding="utf-8")))
+            if not df.empty:
+                return df
+        except Exception as e:
+            print("[诊断] 读取股票列表快照失败: %s" % e, flush=True)
+
+    # 4. 行业池兜底
     rows = []
     for companies in load_industry_peers().values():
         for c in companies:
@@ -172,9 +184,31 @@ def search_stock(keyword: str):
     return df[mask].head(10).to_dict("records")
 
 
+# 新版接口英文指标名 -> 中文列名（对齐 FIN_FIELDS）
+_NEW_METRIC_TO_CN = {
+    "operating_income_total": "营业总收入",
+    "parent_holder_net_profit": "净利润",
+    "index_deduct_holder_net_profit": "扣非净利润",
+    "sale_gross_margin": "销售毛利率",
+    "sale_net_interest_ratio": "销售净利率",
+    "index_weighted_avg_roe": "净资产收益率",
+    "assets_debt_ratio": "资产负债率",
+    "calculate_operating_income_total_yoy_growth_ratio": "营业总收入同比增长率",
+    "calculate_parent_holder_net_profit_yoy_growth_ratio": "净利润同比增长率",
+    "basic_eps": "基本每股收益",
+    "index_per_operating_cash_flow_net": "每股经营现金流",
+    "current_ratio": "流动比率",
+    "quick_ratio": "速动比率",
+    "inventory_turnover_ratio": "存货周转率",
+}
+# 新版接口中单位为「元」、需除以 1e8 转「亿」的列
+_YI_COLS = {"营业总收入", "净利润", "扣非净利润"}
+
+
 def _fetch_ths_financials(code: str):
-    """拉同花顺财务指标，兼容新旧 akshare 接口，返回宽表（中文列名 + 报告期整数年份）。
-    akshare>=1.20.41 移除了 stock_financial_abstract_ths，改用长表接口 + pivot 转宽表。"""
+    """拉同花顺财务指标，兼容新旧 akshare 接口，统一返回宽表（中文列名 + 报告期整数年份）。
+    akshare>=1.20.41 用长表接口 stock_financial_key_indicator_ths（英文指标名 + 元单位），
+    需 pivot 转宽表、英文名转中文、元转亿。"""
     new_fn = getattr(ak, "stock_financial_key_indicator_ths", None)
     if new_fn is not None:
         try:
@@ -182,6 +216,10 @@ def _fetch_ths_financials(code: str):
             if df is not None and not df.empty and {"report_date", "metric_name", "value"}.issubset(df.columns):
                 wide = df.pivot_table(index="report_date", columns="metric_name",
                                       values="value", aggfunc="first").reset_index()
+                wide = wide.rename(columns=_NEW_METRIC_TO_CN)
+                for cn in _YI_COLS:  # 元 -> 亿
+                    if cn in wide.columns:
+                        wide[cn] = pd.to_numeric(wide[cn], errors="coerce") / 1e8
                 wide["报告期"] = pd.to_datetime(wide["report_date"], errors="coerce").dt.year
                 return wide.drop(columns=["report_date"])
         except Exception:
