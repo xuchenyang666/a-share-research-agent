@@ -10,3 +10,5 @@ _test*.txt
 *.log
 node_modules/
 _*.txt
+~$*
+*.tmp
