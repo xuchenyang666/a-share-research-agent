@@ -259,6 +259,30 @@ def generate_report(result: dict) -> str:
     return "".join(generate_report_stream(result))
 
 
+def _check_and_correct(report: str, result: dict) -> str:
+    """生成后事实核验：检查报告数字与事实依据是否一致，纠正不一致的数字。"""
+    facts = _format_facts(result)
+    if not facts:
+        return report
+    fact_text = "\n".join(facts)
+    prompt = (
+        "你是严格的事实核验员。请检查下面的研究报告，找出所有与【事实依据】不一致的数字"
+        "（包括舍入错误、写错的数值、凭空编造的数字），并输出纠正后的完整报告。\n"
+        "要求：只修改数字，不改动结构、不改动分析性文字；所有数字必须与事实依据完全一致。\n\n"
+        "【事实依据】\n%s\n\n【报告】\n%s\n\n"
+        "请直接输出纠正后的完整 Markdown 报告（不要任何额外说明）。"
+        % (fact_text, report)
+    )
+    corrected = chat([{"role": "user", "content": prompt}], temperature=0.0, max_tokens=2200)
+    return corrected if corrected.strip() else report
+
+
+def generate_report_checked(result: dict) -> str:
+    """生成研报 + 生成后事实核验（非流式，用于评测/缓存）。"""
+    report = generate_report(result)
+    return _check_and_correct(report, result)
+
+
 def save_full(result: dict):
     """缓存完整结果（含报告），30 分钟内重复查询秒出。"""
     tools._cache_set("full_" + result.get("code"), result)
