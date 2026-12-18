@@ -29,8 +29,8 @@ pres.defineSlideMaster({
   title: "TITLE",
   background: { color: NAVY },
   objects: [
-    { placeholder: { options: { name: "title", type: "title", x: 0.9, y: 2.5, w: 11.5, h: 1.1, fontSize: 46, bold: true, color: WHITE, align: "left" }, text: "" } },
-    { placeholder: { options: { name: "subtitle", type: "body", x: 0.9, y: 3.7, w: 11.5, h: 2.0, fontSize: 16, color: ICE, align: "left" }, text: "" } },
+    { placeholder: { options: { name: "title", type: "title", x: 0.9, y: 2.5, w: 11.5, h: 1.1, fontSize: 44, bold: true, color: WHITE, align: "left", valign: "middle" }, text: "" } },
+    { placeholder: { options: { name: "subtitle", type: "body", x: 0.9, y: 3.75, w: 11.5, h: 2.0, fontSize: 16, color: ICE, align: "left" }, text: "" } },
   ],
 });
 
@@ -38,9 +38,9 @@ pres.defineSlideMaster({
   title: "CONTENT",
   background: { color: WHITE },
   objects: [
-    { placeholder: { options: { name: "title", type: "title", x: 1.35, y: 0.62, w: 11.3, h: 0.7, fontSize: 32, bold: true, color: NAVY, align: "left" }, text: "" } },
-    { placeholder: { options: { name: "subtitle", type: "body", x: 1.37, y: 1.32, w: 11.2, h: 0.35, fontSize: 12, color: "6B7B99", align: "left" }, text: "" } },
-    { placeholder: { options: { name: "body", type: "body", x: 0.8, y: 2.05, w: 11.7, h: 4.75, fontSize: 15, color: DARK, align: "left" }, text: "" } },
+    { placeholder: { options: { name: "title", type: "title", x: 1.35, y: 0.72, w: 11.3, h: 0.65, fontSize: 30, bold: true, color: NAVY, align: "left", valign: "middle" }, text: "" } },
+    { placeholder: { options: { name: "subtitle", type: "body", x: 1.37, y: 1.48, w: 11.2, h: 0.32, fontSize: 12, color: "6B7B99", align: "left" }, text: "" } },
+    { placeholder: { options: { name: "body", type: "body", x: 0.8, y: 2.1, w: 11.7, h: 4.7, fontSize: 15, color: DARK, align: "left", valign: "top" }, text: "" } },
   ],
 });
 
@@ -54,8 +54,8 @@ function circle(s, x, y, w, h, char, bgColor, charColor, size) {
 }
 function card(s, x, y, w, h, title, body, titleColor) {
   s.addShape("roundRect", { x, y, w, h, rectRadius: 0.06, fill: { color: TINT }, line: { color: "DCE4F2", width: 0.75 } });
-  if (title) s.addText(title, { x: x + 0.2, y: y + 0.15, w: w - 0.4, h: 0.5, fontSize: 16, bold: true, color: titleColor || NAVY, fontFace: FONT });
-  s.addText(body, { x: x + 0.2, y: y + (title ? 0.65 : 0.15), w: w - 0.4, h: h - (title ? 0.8 : 0.3), fontSize: 12.5, color: DARK, valign: "top", fontFace: FONT, breakLine: true });
+  if (title) s.addText(title, { x: x + 0.25, y: y + 0.12, w: w - 0.5, h: 0.45, fontSize: 16, bold: true, color: titleColor || NAVY, valign: "middle", fontFace: FONT });
+  s.addText(body, { x: x + 0.25, y: y + (title ? 0.62 : 0.15), w: w - 0.5, h: h - (title ? 0.75 : 0.3), fontSize: 12.5, color: DARK, valign: "top", fontFace: FONT, breakLine: true });
 }
 function flowRow(s, y, steps, boxW, boxH, fs) {
   const n = steps.length, gap = 0.28, total = n * boxW + (n - 1) * gap, sx = (13.333 - total) / 2;
@@ -67,7 +67,7 @@ function flowRow(s, y, steps, boxW, boxH, fs) {
   });
 }
 function stat(s, x, y, w, number, label) {
-  s.addText(number, { x, y, w, h: 0.85, fontSize: 44, bold: true, color: NAVY, align: "center", fontFace: FONT });
+  s.addText(number, { x, y, w, h: 0.85, fontSize: 44, bold: true, color: NAVY, align: "center", valign: "middle", fontFace: FONT });
   s.addText(label, { x, y: y + 0.88, w, h: 0.45, fontSize: 13, color: GRAY, align: "center", fontFace: FONT });
 }
 
