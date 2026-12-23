@@ -120,10 +120,18 @@ function stat(s, x, y, w, number, label) {
   const s = pres.addSlide({ masterName: "CONTENT", sectionTitle: "数据收集与处理" });
   s.addText("数据来源：MCP 工具层", { placeholder: "title" });
   s.addText("2. Data Sources: MCP Tool Layer", { placeholder: "subtitle" });
-  card(s, 0.7, 2.0, 11.9, 1.9, "通过 MCP 协议调用企业级 skills 配套的 akshare 数据服务器（9 个工具）",
-    "search_stock · get_financials · get_quote · get_historical_data · get_industry_stocks · get_stock_info · get_index_data · get_market_overview · get_fund_data");
-  card(s, 0.7, 4.2, 11.9, 2.2, "大模型自主规划工具调用（ReAct）",
-    "通过 function calling，DeepSeek 自主决定调用哪个工具、按什么顺序、何时停止\n\n不是硬编码流程，而是模型动态决策 —— 这是「智能体」区别于「脚本」的关键");
+  card(s, 0.7, 2.0, 11.9, 1.15, "通过 MCP 协议调用 akshare 数据服务器",
+    "企业级 skills 配套的 9 个数据工具，大模型通过 function calling 自主调用");
+  const tools = ["search_stock", "get_financials", "get_quote", "get_historical_data", "get_industry_stocks",
+    "get_stock_info", "get_index_data", "get_market_overview", "get_fund_data"];
+  tools.forEach((t, i) => {
+    const col = i % 3, row = Math.floor(i / 3);
+    const x = 0.7 + col * 4.05, y = 3.4 + row * 0.68;
+    s.addShape("roundRect", { x, y, w: 3.85, h: 0.56, rectRadius: 0.12, fill: { color: TINT }, line: { color: "B9C7E8", width: 0.75 } });
+    s.addText(t, { x, y, w: 3.85, h: 0.56, fontSize: 11.5, color: DARK, align: "center", valign: "middle", fontFace: FONT });
+  });
+  card(s, 0.7, 5.55, 11.9, 1.35, "大模型自主规划工具调用（ReAct）",
+    "DeepSeek 通过 function calling 自主决定调用哪个工具、按什么顺序、何时停止 —— 这是「智能体」区别于「脚本」的关键");
   pageNum(s, 4);
 }
 
