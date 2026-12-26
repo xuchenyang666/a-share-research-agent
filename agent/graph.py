@@ -235,23 +235,30 @@ def build_report_prompt(result: dict) -> str:
         "## 三、同业对比\n（基于同业对比结果，精炼整理）\n"
         "## 四、估值分析\n（当前 PE/PB 水平判断，结合增速与行业）\n"
         "## 五、风险提示\n（至少2条，须含数据口径/时效一条）\n"
-        "## 六、综合结论\n（2-3句）\n"
-        "## 七、数据来源与免责声明\n"
-        "（数据来源：财务-同花顺、估值-百度、行情-新浪，均为公开接口；"
-        "本简报由多智能体系统自动生成，仅供学习研究参考，不构成投资建议。）\n\n"
+        "## 六、综合结论\n（2-3句）\n\n"
         "要求：数字必须照抄【事实依据】，禁止改写、舍入、推测；专业、简洁。"
+        "只需输出以上六个部分，第七部分'数据来源与免责声明'由系统自动附加，不要自行输出。"
         % (rag.retrieve("研究报告 结构 风险提示 估值分析 DCF 目标价 行业综述 数据来源 免责声明") or "(无)",
            fact_text, result.get("name"), result.get("code"), result.get("val_text", ""),
            result.get("financial_analysis", ""), result.get("comps_analysis", ""))
     )
 
 
+# 第七部分：数据来源与免责声明（固定内容，由系统自动附加，不依赖模型生成）
+_REPORT_SECTION_7 = (
+    "\n\n## 七、数据来源与免责声明\n\n"
+    "数据来源：财务-同花顺、估值-百度、行情-新浪，均为公开接口。"
+    "本简报由多智能体系统自动生成，仅供学习研究参考，不构成投资建议。"
+)
+
+
 def generate_report_stream(result: dict):
-    """流式生成研报，逐块 yield 文本。"""
+    """流式生成研报，逐块 yield 文本；末尾自动附加第七部分。"""
     prompt = build_report_prompt(result)
     for chunk in chat_stream([{"role": "user", "content": prompt}],
                              temperature=0.3, max_tokens=2200):
         yield chunk
+    yield _REPORT_SECTION_7
 
 
 def generate_report(result: dict) -> str:
