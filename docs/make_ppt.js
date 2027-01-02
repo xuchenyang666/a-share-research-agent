@@ -120,8 +120,8 @@ function stat(s, x, y, w, number, label) {
   const s = pres.addSlide({ masterName: "CONTENT", sectionTitle: "数据收集与处理" });
   s.addText("数据来源：MCP 工具层", { placeholder: "title" });
   s.addText("2. Data Sources: MCP Tool Layer", { placeholder: "subtitle" });
-  card(s, 0.7, 2.0, 11.9, 1.15, "通过 MCP 协议调用 akshare 数据服务器",
-    "企业级 skills 配套的 9 个数据工具，大模型通过 function calling 自主调用");
+  card(s, 0.7, 2.0, 11.9, 1.15, "数据源 → akshare → MCP（三层关系）",
+    "同花顺/百度/新浪是数据来源；akshare 是抓取这些数据的工具库；MCP 协议封装成 9 个工具供大模型调用");
   const tools = ["search_stock", "get_financials", "get_quote", "get_historical_data", "get_industry_stocks",
     "get_stock_info", "get_index_data", "get_market_overview", "get_fund_data"];
   tools.forEach((t, i) => {
